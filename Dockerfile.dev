@@ -1,0 +1,8 @@
+FROM golang:1.27
+RUN go install github.com/air-verse/air@latest
+WORKDIR /src
+COPY . .
+ARG SERVICE
+ENV SERVICE=${SERVICE}
+RUN go build -o /tmp/air/app ./services/${SERVICE}
+CMD ["air", "-c", ".air.toml"]

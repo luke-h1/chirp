@@ -1,0 +1,15 @@
+root = "."
+tmp_dir = "/tmp/air"
+
+[build]
+cmd = "go build -o /tmp/air/app ./services/${SERVICE}"
+entrypoint = ["/tmp/air/app"]
+include_dir = ["pkg", "services"]
+include_ext = ["go", "sql"]
+exclude_regex = ["_test\\.go$"]
+delay = 300
+kill_delay = "5s"
+send_interrupt = true
+
+[log]
+time = false
