@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: chirp
+spec:
+  selector: { app: auth }
+  ports:
+    - port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: chirp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: auth }
+  template:
+    metadata:
+      labels: { app: auth }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: auth
+          image: chirp-auth
+          envFrom:
+            - secretRef: { name: chirp-env }
+          env:
+            - { name: PORT, value: '8080' }
+            - {
+                name: DATABASE_URL,
+                value: 'postgres://auth:auth@postgres:5432/chirp?sslmode=disable',
+              }
+            - { name: REDIS_URL, value: 'redis://redis:6379/0' }
+            - { name: USERS_URL, value: 'http://users:8080' }
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
