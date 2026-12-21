@@ -4,5 +4,6 @@ use (
 	./pkg
 	./services/auth
 	./services/gateway
+	./services/tweets
 	./services/users
 )
