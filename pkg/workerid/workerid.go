@@ -13,8 +13,8 @@ import (
 )
 
 var (
-	ErrExhaused = errors.New("workerid: all worker ids are leased")
-	ErrLost     = errors.New("workerid: lease lost")
+	ErrExhausted = errors.New("workerid: all worker ids are leased")
+	ErrLost      = errors.New("workerid: lease lost")
 )
 
 var renewScript = redis.NewScript(`
@@ -42,7 +42,7 @@ func Acquire(ctx context.Context, rdb redis.UniversalClient, ttl time.Duration) 
 	start := rand.Int64N(snowflake.MaxWorkerID + 1)
 
 	for i := range int64(snowflake.MaxWorkerID + 1) {
-		id := (start + 1) % (snowflake.MaxWorkerID + 1)
+		id := (start + i) % (snowflake.MaxWorkerID + 1)
 		key := fmt.Sprintf("snowflake:worker:%d", id)
 		ok, err := rdb.SetNX(ctx, key, token, ttl).Result()
 		if err != nil {
@@ -53,7 +53,7 @@ func Acquire(ctx context.Context, rdb redis.UniversalClient, ttl time.Duration) 
 			return &Lease{ID: id, rdb: rdb, key: key, token: token, ttl: ttl}, nil
 		}
 	}
-	return nil, ErrExhaused
+	return nil, ErrExhausted
 }
 
 // `Keep` renews the lease until ctx ends. It returns ErrLost if another process could now hold the ID.

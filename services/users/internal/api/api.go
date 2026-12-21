@@ -57,7 +57,7 @@ func New(pool *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) *API {
 
 func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/users/{handle}", a.getByHandle)
-	mux.HandleFunc("/PATCH /v1/users/me", a.updateMe)
+	mux.HandleFunc("PATCH /v1/users/me", a.updateMe)
 	mux.HandleFunc("POST /v1/users/{id}/follow", a.follow)
 	mux.HandleFunc("DELETE /v1/users/{id}/follow", a.unfollow)
 	mux.HandleFunc("GET /v1/users/{id}/following", a.listProfiles(func(ctx context.Context, id, before int64, limit int32) ([]int64, error) {

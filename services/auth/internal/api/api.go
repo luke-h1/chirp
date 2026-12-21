@@ -29,7 +29,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/login", a.login)
 	mux.HandleFunc("POST /v1/refresh", a.refresh)
 	mux.HandleFunc("POST /v1/logout", a.logout)
-	mux.HandleFunc("POST /v1/keys", a.keys)
+	mux.HandleFunc("GET /v1/keys", a.keys)
 }
 
 type credentialsRequest struct {
