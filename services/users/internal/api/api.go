@@ -88,6 +88,40 @@ func (a *API) create(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *API) followingIDs(w http.ResponseWriter, r *http.Request) {
+	id, ok := httpx.PathID(r, "id")
+	minFollowers, err := strconv.ParseInt(r.URL.Query().Get("min_followers"), 10, 64)
+	if !ok || err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "invalid id or min_followers")
+		return
+	}
+	ids, err := a.q.ListFollowingWithMinFollowers(r.Context(), db.ListFollowingWithMinFollowersParams{
+		FollowerID:   int64(id),
+		MinFollowers: minFollowers,
+	})
+
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ids": toIDs(ids)})
+
+}
+
+func (a *API) getByHandle(w http.ResponseWriter, r *http.Request) {
+	p, err := a.q.GetProfileByHandle(r.Context(), r.PathValue("handle"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+		return
+	}
+
+	if err != nil {
+		a.internal(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, toProfile(p))
+}
+
 func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 	me, ok := authjwt.PrincipalFrom(r.Context())
 	if !ok {
@@ -210,7 +244,7 @@ func (a *API) listProfiles(list edgeList) http.HandlerFunc {
 			a.internal(w, r, err)
 			return
 		}
-		profiles, err := a.profiles(r.Context(), toIDs(ids))
+		profiles, err = a.profiles(r.Context(), toIDs(ids))
 		if err != nil {
 			a.internal(w, r, err)
 			return
