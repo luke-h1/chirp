@@ -3,6 +3,7 @@ go 1.27.5
 use (
 	./pkg
 	./services/auth
+	./services/fanout-worker
 	./services/gateway
 	./services/tweets
 	./services/users
