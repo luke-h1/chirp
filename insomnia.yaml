@@ -1,0 +1,960 @@
+type: collection.insomnia.rest/5.0
+schema_version: "5.1"
+name: Chirp API
+meta:
+  id: wrk_20658a91fecde31b06974f9f2bc93403
+  created: 1797897600000
+  modified: 1797897600000
+  isPrivate: false
+collection:
+  - name: Auth
+    meta:
+      id: fld_b506e5c490f74b342cc8fada2452cb01
+      created: 1797897600000
+      modified: 1797897600000
+      isPrivate: false
+      sortKey: 1
+    children:
+      - url: "{{ _.gateway_url }}/v1/auth/signup"
+        name: Sign up
+        meta:
+          id: req_60cde569631172b7010365525a3ab8d7
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "Handle: 3 to 15 letters, digits or underscores. Password: 8 to 128 bytes. Saves the tokens and user_id to the environment."
+          sortKey: 2
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "handle": "{{ _.handle }}",
+              "password": "{{ _.password }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        scripts:
+          afterResponse: |-
+            if (insomnia.response.code === 201) {
+              const body = insomnia.response.json();
+              insomnia.environment.set('access_token', body.access_token);
+              insomnia.environment.set('refresh_token', body.refresh_token);
+              insomnia.environment.set('user_id', body.user_id);
+            }
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/auth/signup"
+        name: Sign up target user
+        meta:
+          id: req_f88c4de89b5e40b924428371f3aba933
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Creates the user that the follow requests use. Saves target_user_id only.
+          sortKey: 3
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "handle": "{{ _.target_handle }}",
+              "password": "{{ _.password }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        scripts:
+          afterResponse: |-
+            if (insomnia.response.code === 201) {
+              const body = insomnia.response.json();
+              insomnia.environment.set('target_user_id', body.user_id);
+            }
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/auth/login"
+        name: Log in
+        meta:
+          id: req_c47c960f1395c687b645e761ad2729e6
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Saves the tokens and user_id to the environment.
+          sortKey: 4
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "handle": "{{ _.handle }}",
+              "password": "{{ _.password }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        scripts:
+          afterResponse: |-
+            if (insomnia.response.code === 200) {
+              const body = insomnia.response.json();
+              insomnia.environment.set('access_token', body.access_token);
+              insomnia.environment.set('refresh_token', body.refresh_token);
+              insomnia.environment.set('user_id', body.user_id);
+            }
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/auth/refresh"
+        name: Refresh
+        meta:
+          id: req_ecb2702ebf6f39ac8dbd48dbda2831d3
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Each refresh token works one time. A second use revokes the session.
+          sortKey: 5
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "refresh_token": "{{ _.refresh_token }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        scripts:
+          afterResponse: |-
+            if (insomnia.response.code === 200) {
+              const body = insomnia.response.json();
+              insomnia.environment.set('access_token', body.access_token);
+              insomnia.environment.set('refresh_token', body.refresh_token);
+              insomnia.environment.set('user_id', body.user_id);
+            }
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/auth/logout"
+        name: Log out
+        meta:
+          id: req_66aff1b066f84fdbda8cd18592efbac9
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Revokes the refresh token family. The access token stays valid until it expires.
+          sortKey: 6
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "refresh_token": "{{ _.refresh_token }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+  - name: Users
+    meta:
+      id: fld_13177ca072799ca28a5f3d74b36e39d0
+      created: 1797897600000
+      modified: 1797897600000
+      isPrivate: false
+      sortKey: 7
+    children:
+      - url: "{{ _.gateway_url }}/v1/me"
+        name: Get me
+        meta:
+          id: req_1a2d1a1ec96955fc6b548fa64a158a5d
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 8
+        method: GET
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/users/{{ _.target_handle }}"
+        name: Get user by handle
+        meta:
+          id: req_9cc7410c00a282e3aecb0081799fc47e
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Saves target_user_id to the environment.
+          sortKey: 9
+        method: GET
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        scripts:
+          afterResponse: |-
+            if (insomnia.response.code === 200) {
+              const body = insomnia.response.json();
+              insomnia.environment.set('target_user_id', body.id);
+            }
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/users/me"
+        name: Update me
+        meta:
+          id: req_c77642297fb63c3491dca6618901e40c
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "Replaces both fields. An omitted field becomes empty. display_name: 50 bytes maximum. bio: 160 bytes maximum."
+          sortKey: 10
+        method: PATCH
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "display_name": "Alice",
+              "bio": "Hello from Insomnia"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/users/{{ _.target_user_id }}/follow"
+        name: Follow user
+        meta:
+          id: req_f3c101f777329b51f59fd8e6eb28a36c
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 11
+        method: POST
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/users/{{ _.target_user_id }}/follow"
+        name: Unfollow user
+        meta:
+          id: req_681581321bf0da0cb503a6044d20e6f8
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 12
+        method: DELETE
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/users/{{ _.user_id }}/following"
+        name: List following
+        meta:
+          id: req_e89eb0931af306e52c65aac8f17f0eea
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "limit: 1 to 100, default 20. cursor: next_cursor from the previous page."
+          sortKey: 13
+        method: GET
+        parameters:
+          - name: limit
+            value: "20"
+            disabled: false
+          - name: cursor
+            value: ""
+            disabled: true
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+  - name: Tweets
+    meta:
+      id: fld_c4abe44c384c119c293909a8d0150f84
+      created: 1797897600000
+      modified: 1797897600000
+      isPrivate: false
+      sortKey: 14
+    children:
+      - url: "{{ _.gateway_url }}/v1/tweets"
+        name: Create tweet
+        meta:
+          id: req_f016e5c8b93a785b97d41ef036d22b5a
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "text: 1 to 280 characters. Saves tweet_id to the environment."
+          sortKey: 15
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "text": "Hello from Insomnia"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        scripts:
+          afterResponse: |-
+            if (insomnia.response.code === 201) {
+              const body = insomnia.response.json();
+              insomnia.environment.set('tweet_id', body.id);
+            }
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets"
+        name: Reply to tweet
+        meta:
+          id: req_a2497b8856f7f6f0e61ca068743910c9
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Does not change tweet_id.
+          sortKey: 16
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "text": "A reply from Insomnia",
+              "reply_to_id": "{{ _.tweet_id }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}"
+        name: Get tweet
+        meta:
+          id: req_390b03a465f1fd31e98051ff3936513c
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 17
+        method: GET
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}/replies"
+        name: List replies
+        meta:
+          id: req_618f1f5c80be7e020ebf588ece934a0c
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "limit: 1 to 100, default 20. cursor: next_cursor from the previous page."
+          sortKey: 18
+        method: GET
+        parameters:
+          - name: limit
+            value: "20"
+            disabled: false
+          - name: cursor
+            value: ""
+            disabled: true
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}/like"
+        name: Like tweet
+        meta:
+          id: req_8f559d6145933a938c7f1aece6f485be
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 19
+        method: POST
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}/like"
+        name: Unlike tweet
+        meta:
+          id: req_69b49788dd79cfb9861170f539bde312
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 20
+        method: DELETE
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}/retweet"
+        name: Retweet
+        meta:
+          id: req_a50dda7a70d81041afecb6779eb351b9
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: A second retweet of the same tweet returns 409.
+          sortKey: 21
+        method: POST
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}/retweet"
+        name: Undo retweet
+        meta:
+          id: req_21b288604279260e677dc6e432036c2a
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Uses the id of the original tweet.
+          sortKey: 22
+        method: DELETE
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/v1/tweets/{{ _.tweet_id }}"
+        name: Delete tweet
+        meta:
+          id: req_fd90af971020c6e592fd8bd24a327d4a
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Only the author can delete a tweet.
+          sortKey: 23
+        method: DELETE
+        authentication:
+          type: bearer
+          token: "{{ _.access_token }}"
+          prefix: Bearer
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+  - name: Internal (direct to service)
+    meta:
+      id: fld_02c2022131754609c38ee1f4408644d8
+      created: 1797897600000
+      modified: 1797897600000
+      isPrivate: false
+      sortKey: 24
+    children:
+      - url: "{{ _.auth_url }}/v1/keys"
+        name: Get auth public key
+        meta:
+          id: req_042b030f0cbd15bc69852ac6b43e0121
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 25
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.users_url }}/internal/v1/users"
+        name: Create profile
+        meta:
+          id: req_cb52df1d00fa03208f90b81ae4696f62
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: Auth calls this during signup. A repeat with the same id has no effect.
+          sortKey: 26
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "id": "{{ _.user_id }}",
+              "handle": "{{ _.handle }}"
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.users_url }}/internal/v1/users/batch"
+        name: Batch get profiles
+        meta:
+          id: req_9be85c6173f04988b0263c8989bd0de9
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "1000 ids maximum."
+          sortKey: 27
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "ids": [
+                "{{ _.user_id }}",
+                "{{ _.target_user_id }}"
+              ]
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.users_url }}/internal/v1/users/{{ _.target_user_id }}/follower-ids"
+        name: List follower IDs
+        meta:
+          id: req_99ad182704011861f582be0dcb61fd18
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "limit: 1 to 5000, default 5000."
+          sortKey: 28
+        method: GET
+        parameters:
+          - name: limit
+            value: "5000"
+            disabled: false
+          - name: cursor
+            value: ""
+            disabled: true
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.users_url }}/internal/v1/users/{{ _.user_id }}/following-ids"
+        name: List following IDs
+        meta:
+          id: req_d9496a64ce126a1abf6bd94735bae039
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: min_followers is required.
+          sortKey: 29
+        method: GET
+        parameters:
+          - name: min_followers
+            value: "0"
+            disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.tweets_url }}/internal/v1/tweets/batch"
+        name: Batch get tweets
+        meta:
+          id: req_1bd5ff6c8d0bc6f21a77e0959145acd0
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "500 ids maximum."
+          sortKey: 30
+        method: POST
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              "ids": [
+                "{{ _.tweet_id }}"
+              ]
+            }
+        headers:
+          - name: Content-Type
+            value: application/json
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.tweets_url }}/internal/v1/authors/{{ _.user_id }}/tweet-ids"
+        name: List author tweet IDs
+        meta:
+          id: req_4fffff3be2d316caf0f70cb60b882162
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          description: "limit: 1 to 100, default 20. cursor: next_cursor from the previous page."
+          sortKey: 31
+        method: GET
+        parameters:
+          - name: limit
+            value: "20"
+            disabled: false
+          - name: cursor
+            value: ""
+            disabled: true
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.tweets_url }}/internal/v1/tweets/{{ _.tweet_id }}/recount"
+        name: Recount tweet counters
+        meta:
+          id: req_337799f8a26f9009561810ec3e672fd7
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 32
+        method: POST
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+  - name: Health
+    meta:
+      id: fld_b71e188b67c0c6ce5eb5d29b5e217cb2
+      created: 1797897600000
+      modified: 1797897600000
+      isPrivate: false
+      sortKey: 33
+    children:
+      - url: "{{ _.gateway_url }}/healthz"
+        name: gateway healthz
+        meta:
+          id: req_458b89cc2d624f27f23e19631284a983
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 34
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.gateway_url }}/readyz"
+        name: gateway readyz
+        meta:
+          id: req_76aae7158aad4be3f068a01b8b03f32a
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 35
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.auth_url }}/healthz"
+        name: auth healthz
+        meta:
+          id: req_19456a05d5847b4f42e8f14a32990448
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 36
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.auth_url }}/readyz"
+        name: auth readyz
+        meta:
+          id: req_82b8b4aa8ff66327a0bf718952e2e8b1
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 37
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.users_url }}/healthz"
+        name: users healthz
+        meta:
+          id: req_8f3604e8e171920b4f70f84f4fbafc9c
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 38
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.users_url }}/readyz"
+        name: users readyz
+        meta:
+          id: req_2f818d067472c18e9344f2923f7bd7d4
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 39
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.tweets_url }}/healthz"
+        name: tweets healthz
+        meta:
+          id: req_76016e910ea3a8a6a2a748cd6981054d
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 40
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: "{{ _.tweets_url }}/readyz"
+        name: tweets readyz
+        meta:
+          id: req_94fe0d878b04bbac867c872ce45280b2
+          created: 1797897600000
+          modified: 1797897600000
+          isPrivate: false
+          sortKey: 41
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+environments:
+  name: Base Environment
+  meta:
+    id: env_fa5458cbdd9f1a7f27b456a5668c7167
+    created: 1797897600000
+    modified: 1797897600000
+    isPrivate: false
+  data:
+    gateway_url: "http://localhost:8080"
+    auth_url: "http://localhost:8081"
+    users_url: "http://localhost:8082"
+    tweets_url: "http://localhost:8083"
+    handle: alice
+    target_handle: bob
+    password: password123
+    access_token: ""
+    refresh_token: ""
+    user_id: ""
+    target_user_id: ""
+    tweet_id: ""
