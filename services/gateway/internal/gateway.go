@@ -30,38 +30,63 @@ type Limits struct {
 type Gateway struct {
 	keys   *Keys
 	log    *slog.Logger
-	mux    *http.ServeMux
 	limits Limits
+	up     Upstreams
 }
 
 func New(log *slog.Logger, keys *Keys, up Upstreams, limits Limits) *Gateway {
-	g := &Gateway{keys: keys, log: log, mux: http.NewServeMux(), limits: limits}
-
-	authProxy := g.limit(limits.AuthIP, ratelimit.ClientIP)(g.proxy(up.Auth, "/v1/auth"))
-	for _, p := range []string{"signup", "login", "refresh", "logout"} {
-		g.mux.Handle("POST /v1/auth/"+p, authProxy)
-	}
-
-	g.mux.Handle("GET /v1/me", g.authed(http.HandlerFunc(me)))
-
-	for prefix, target := range map[string]*url.URL{
-		"/v1/users/":    up.Users,
-		"/v1/tweets":    up.Tweets,
-		"/v1/tweets/":   up.Tweets,
-		"/v1/timeline/": up.Timeline,
-	} {
-		if target != nil {
-			g.mux.Handle(prefix, g.authed(g.proxy(target, "")))
-		}
-	}
-	return g
+	return &Gateway{keys: keys, log: log, limits: limits, up: up}
 }
 
-func (g *Gateway) Register(mux *http.ServeMux) { mux.Handle("/v1/", g.mux) }
+func (g *Gateway) Register(mux *http.ServeMux) {
+	authProxy := g.limit(g.limits.AuthIP, ratelimit.ClientIP)(g.proxy(g.up.Auth, "/v1/auth"))
+	for _, p := range []string{"signup", "login", "refresh", "logout"} {
+		mux.Handle("POST /v1/auth/"+p, authProxy)
+	}
+
+	mux.Handle("GET /v1/me", g.authed(http.HandlerFunc(me)))
+
+	if g.up.Users != nil {
+		users := g.authed(g.proxy(g.up.Users, ""))
+		for _, pattern := range []string{
+			"GET /v1/users/{handle}",
+			"PATCH /v1/users/me",
+			"POST /v1/users/{id}/follow",
+			"DELETE /v1/users/{id}/follow",
+			"GET /v1/users/{id}/followers",
+			"GET /v1/users/{id}/following",
+		} {
+			mux.Handle(pattern, users)
+		}
+	}
+
+	if g.up.Tweets != nil {
+		tweets := g.authed(g.proxy(g.up.Tweets, ""))
+		for _, pattern := range []string{
+			"POST /v1/tweets",
+			"GET /v1/tweets/{id}",
+			"DELETE /v1/tweets/{id}",
+			"POST /v1/tweets/{id}/like",
+			"DELETE /v1/tweets/{id}/like",
+			"POST /v1/tweets/{id}/retweet",
+			"DELETE /v1/tweets/{id}/retweet",
+			"GET /v1/tweets/{id}/replies",
+		} {
+			mux.Handle(pattern, tweets)
+		}
+	}
+
+	if g.up.Timeline != nil {
+		timeline := g.authed(g.proxy(g.up.Timeline, ""))
+		mux.Handle("GET /v1/timeline/home", timeline)
+		mux.Handle("GET /v1/timeline/users/{id}", timeline)
+	}
+}
 
 // Identity headers are always rebuilt from the JWT, never trusted from the client.
 func (g *Gateway) proxy(target *url.URL, strip string) http.Handler {
 	return &httputil.ReverseProxy{
+		Transport: httpx.NewTransport(),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			if strip != "" {

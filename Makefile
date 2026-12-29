@@ -3,7 +3,7 @@ SQLC     := $(patsubst %/sqlc.yaml,%,$(wildcard services/*/sqlc.yaml))
 CLUSTER  := chirp
 STAGE    ?= full
 
-.PHONY: up stage down destroy cluster env migrate seed loadtest test test-short lint generate smoke docs docs-check
+.PHONY: up stage down destroy cluster env migrate seed loadtest test test-short lint generate smoke docs docs-check ts-lint
 
 up: env cluster
 	tilt up -- --stage=$(STAGE)
@@ -35,7 +35,7 @@ seed:
 	go run ./tools/seed
 
 loadtest:
-	k6 run loadtest/timeline.js
+	./scripts/loadtest.sh
 
 test:
 	@for m in $(MODULES); do echo "== $$m"; (cd $$m && go test -race -count=1 ./...) || exit 1; done
@@ -43,17 +43,17 @@ test:
 test-short:
 	@for m in $(MODULES); do (cd $$m && go test -short ./...) || exit 1; done
 
-lint:
+lint: ts-lint
 	@for m in $(MODULES); do echo "== $$m"; (cd $$m && golangci-lint run ./...) || exit 1; done
+
+ts-lint:
+	bun install --frozen-lockfile
+	bun run format:check
+	bun run lint:check
+	bun run ts:check
 
 generate:
 	@for m in $(SQLC); do (cd $$m && sqlc generate); done
 
 smoke:
 	./scripts/smoke.sh $(STAGE)
-
-docs:
-	python3 scripts/teach-me.py
-
-docs-check:
-	python3 scripts/teach-me.py --check

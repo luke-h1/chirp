@@ -4,9 +4,11 @@ metadata:
   name: redis
   namespace: chirp
 spec:
+  clusterIP: None
   selector: { app: redis }
   ports:
-    - port: 6379
+    - { name: client, port: 6379 }
+    - { name: gossip, port: 16379 }
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -15,7 +17,8 @@ metadata:
   namespace: chirp
 spec:
   serviceName: redis
-  replicas: 1
+  replicas: 6
+  podManagementPolicy: Parallel
   selector:
     matchLabels: { app: redis }
   template:
@@ -25,9 +28,22 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
-          args: [--appendonly, 'yes']
+          command: ['sh', '-c']
+          args:
+            - >
+              redis-server
+              --cluster-enabled yes
+              --cluster-config-file /data/nodes.conf
+              --cluster-node-timeout 5000
+              --appendonly yes
+              --cluster-announce-hostname $$POD_NAME.redis
+              --cluster-preferred-endpoint-type hostname
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
           ports:
             - containerPort: 6379
+            - containerPort: 16379
           readinessProbe:
             exec:
               command: [redis-cli, ping]
@@ -35,7 +51,7 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /data }
           resources:
-            requests: { cpu: 50m, memory: 128Mi }
+            requests: { cpu: 50m, memory: 64Mi }
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -43,3 +59,33 @@ spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests: { storage: 1Gi }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redis-cluster-init
+  namespace: chirp
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: redis:7-alpine
+          command: ['sh', '-c']
+          args:
+            - |
+              set -e
+              for i in 0 1 2 3 4 5; do
+                until redis-cli -h redis-$i.redis ping | grep -q PONG; do
+                  sleep 1
+                done
+              done
+              if redis-cli -h redis-0.redis cluster info | grep -q cluster_state:ok; then
+                exit 0
+              fi
+              redis-cli --cluster create \
+                redis-0.redis:6379 redis-1.redis:6379 redis-2.redis:6379 \
+                redis-3.redis:6379 redis-4.redis:6379 redis-5.redis:6379 \
+                --cluster-replicas 1 --cluster-yes

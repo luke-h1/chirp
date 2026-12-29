@@ -2,6 +2,9 @@
 INSERT INTO users.profiles (id, handle) VALUES ($1, $2)
 ON CONFLICT (id) DO NOTHING;
 
+-- name: DeleteProfile :exec
+DELETE FROM users.profiles WHERE id = $1;
+
 -- name: GetProfile :one
 SELECT * FROM users.profiles WHERE id = $1;
 
@@ -12,7 +15,10 @@ SELECT * FROM users.profiles WHERE lower(handle) = lower(@handle::text);
 SELECT * FROM users.profiles WHERE id = ANY(@ids::bigint[]);
 
 -- name: UpdateProfile :one
-UPDATE users.profiles SET display_name = $2, bio = $3 WHERE id = $1
+UPDATE users.profiles
+SET display_name = COALESCE(sqlc.narg(display_name), display_name),
+    bio = COALESCE(sqlc.narg(bio), bio)
+WHERE id = $1
 RETURNING *;
 
 -- name: InsertFollow :execrows

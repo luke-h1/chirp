@@ -8,8 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luke-h1/chirp/pkg/metrics"
 	"github.com/luke-h1/chirp/pkg/requestid"
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/sync/errgroup"
 )
 
 type Message struct {
@@ -57,23 +59,31 @@ func (c *Consumer) Run(ctx context.Context) error {
 		}
 	}
 
-	args := make([]string, 0, 2*len(c.Streams))
-	args = append(args, c.Streams...)
-	for range c.Streams {
-		args = append(args, ">")
+	// One XREADGROUP per stream: Redis Cluster rejects multi-key reads across slots.
+	g, gctx := errgroup.WithContext(ctx)
+	for _, stream := range c.Streams {
+		g.Go(func() error {
+			c.runStream(gctx, stream, count, block, claimIdle)
+			return nil
+		})
 	}
+	err := g.Wait()
+	c.leave(context.WithoutCancel(ctx))
+	return err
+}
 
+func (c *Consumer) runStream(ctx context.Context, stream string, count int64, block, claimIdle time.Duration) {
 	lastClaim := time.Now()
 	for ctx.Err() == nil {
 		if time.Since(lastClaim) > claimIdle/2 {
-			c.claim(ctx, claimIdle, count)
+			c.claimStream(ctx, stream, claimIdle, count)
 			lastClaim = time.Now()
 		}
 
 		res, err := c.Redis.XReadGroup(ctx, &redis.XReadGroupArgs{
 			Group:    c.Group,
 			Consumer: c.Name,
-			Streams:  args,
+			Streams:  []string{stream, ">"},
 			Count:    count,
 			Block:    block,
 		}).Result()
@@ -86,7 +96,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				break
 			}
-			c.Log.ErrorContext(ctx, "xreadgroup failed", "err", err)
+			c.Log.ErrorContext(ctx, "xreadgroup failed", "stream", stream, "err", err)
 			time.Sleep(time.Second)
 			continue
 		}
@@ -96,8 +106,6 @@ func (c *Consumer) Run(ctx context.Context) error {
 			}
 		}
 	}
-	c.leave(context.WithoutCancel(ctx))
-	return nil
 }
 
 func (c *Consumer) leave(ctx context.Context) {
@@ -121,25 +129,23 @@ func (c *Consumer) leave(ctx context.Context) {
 	}
 }
 
-func (c *Consumer) claim(ctx context.Context, idle time.Duration, count int64) {
-	for _, s := range c.Streams {
-		msgs, _, err := c.Redis.XAutoClaim(ctx, &redis.XAutoClaimArgs{
-			Stream:   s,
-			Group:    c.Group,
-			Consumer: c.Name,
-			MinIdle:  idle,
-			Start:    "0-0",
-			Count:    count,
-		}).Result()
+func (c *Consumer) claimStream(ctx context.Context, stream string, idle time.Duration, count int64) {
+	msgs, _, err := c.Redis.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+		Stream:   stream,
+		Group:    c.Group,
+		Consumer: c.Name,
+		MinIdle:  idle,
+		Start:    "0-0",
+		Count:    count,
+	}).Result()
 
-		if err != nil {
-			c.Log.ErrorContext(ctx, "xautoclaimfailed", "stream", s, "err", err)
-			continue
-		}
+	if err != nil {
+		c.Log.ErrorContext(ctx, "xautoclaimfailed", "stream", stream, "err", err)
+		return
+	}
 
-		for _, m := range msgs {
-			c.handle(ctx, s, m)
-		}
+	for _, m := range msgs {
+		c.handle(ctx, stream, m)
 	}
 }
 
@@ -153,10 +159,46 @@ func (c *Consumer) handle(ctx context.Context, stream string, raw redis.XMessage
 
 	m := Message{ID: raw.ID, Stream: stream, Type: typ, Payload: json.RawMessage(payload)}
 	if err := c.Handler(ctx, m); err != nil {
+		metrics.Fanout.WithLabelValues(stream, typ, "error").Inc()
 		c.Log.ErrorContext(ctx, "event handler failed, will retry", "stream", stream, "id", raw.ID, "type", typ, "err", err)
 		return
 	}
 	if err := c.Redis.XAck(ctx, stream, c.Group, raw.ID).Err(); err != nil {
 		c.Log.ErrorContext(ctx, "xack failed", "stream", stream, "id", raw.ID, "err", err)
+		return
+	}
+	metrics.Fanout.WithLabelValues(stream, typ, "ok").Inc()
+}
+
+func WatchLag(ctx context.Context, rdb redis.UniversalClient, group string, streams []string, log *slog.Logger) error {
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		for _, stream := range streams {
+			groups, err := rdb.XInfoGroups(ctx, stream).Result()
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				log.WarnContext(ctx, "stream lag scrape failed", "stream", stream, "err", err)
+				continue
+			}
+			for _, g := range groups {
+				if g.Name != group {
+					continue
+				}
+				lag := float64(g.Lag)
+				if g.Lag < 0 {
+					lag = 0
+				}
+				metrics.StreamLag.WithLabelValues(stream, group).Set(lag)
+				metrics.StreamPending.WithLabelValues(stream, group).Set(float64(g.Pending))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
 	}
 }

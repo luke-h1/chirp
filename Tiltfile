@@ -3,17 +3,29 @@ allow_k8s_contexts('kind-chirp')
 config.define_string('stage', usage='data, auth, tweets or full')
 STAGES = ['data', 'auth', 'tweets', 'full']
 STAGE_RESOURCES = {
-    'data': ['uncategorized', 'postgres', 'redis'],
+    'data': [
+        'uncategorized',
+        'postgres',
+        'postgres-replica-init',
+        'postgres-replica',
+        'redis',
+        'redis-cluster-init',
+        'prometheus',
+        'grafana',
+        'redis-exporter',
+        'postgres-exporter',
+        'postgres-replica-exporter',
+    ],
     'auth': ['users', 'auth', 'gateway'],
     'tweets': ['tweets'],
     'full': ['fanout-worker', 'timeline'],
 }
 SERVICES = {
-    'users': {'port': 8082, 'deps': ['postgres', 'redis']},
+    'users': {'port': 8082, 'deps': ['postgres', 'postgres-replica', 'redis-cluster-init']},
     'auth': {'port': 8081, 'deps': ['users']},
-    'tweets': {'port': 8083, 'deps': ['postgres', 'redis']},
+    'tweets': {'port': 8083, 'deps': ['postgres', 'postgres-replica', 'redis-cluster-init']},
     'timeline': {'port': 8084, 'deps': ['tweets', 'users']},
-    'fanout-worker': {'port': 8085, 'deps': ['users', 'redis']},
+    'fanout-worker': {'port': 8085, 'deps': ['users', 'redis-cluster-init']},
     'gateway': {'port': 8080, 'deps': ['auth', 'users', 'tweets', 'timeline']},
 }
 
@@ -33,9 +45,22 @@ if not os.path.exists('.env'):
 
 watch_file('.env')
 k8s_yaml(local('kubectl create secret generic chirp-env -n chirp --from-env-file=.env --dry-run=client -o yaml', quiet=True))
-k8s_yaml(['deploy/k8s/namespace.yaml', 'deploy/k8s/postgres.yaml', 'deploy/k8s/redis.yaml'])
+k8s_yaml([
+    'deploy/k8s/namespace.yaml',
+    'deploy/k8s/postgres.yaml',
+    'deploy/k8s/redis.yaml',
+    'deploy/k8s/monitoring.yaml',
+])
 k8s_resource('postgres', port_forwards='5432:5432', labels=['data'])
-k8s_resource('redis', port_forwards='6379:6379', labels=['data'])
+k8s_resource('postgres-replica-init', resource_deps=['postgres'], labels=['data'])
+k8s_resource('postgres-replica', port_forwards='5433:5432', resource_deps=['postgres-replica-init'], labels=['data'])
+k8s_resource('redis', labels=['data'])
+k8s_resource('redis-cluster-init', resource_deps=['redis'], labels=['data'])
+k8s_resource('prometheus', port_forwards='9090:9090', labels=['monitoring'])
+k8s_resource('grafana', port_forwards='3000:3000', resource_deps=['prometheus'], labels=['monitoring'])
+k8s_resource('redis-exporter', resource_deps=['redis-cluster-init'], labels=['monitoring'])
+k8s_resource('postgres-exporter', resource_deps=['postgres'], labels=['monitoring'])
+k8s_resource('postgres-replica-exporter', resource_deps=['postgres-replica'], labels=['monitoring'])
 
 for name in present:
     cfg = SERVICES[name]

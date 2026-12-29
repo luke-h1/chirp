@@ -56,7 +56,7 @@ func fetchKey(ctx context.Context, client *http.Client, authURL string) ([]byte,
 		return nil, err
 	}
 
-	defer resp.Body.Close()
+	defer resp.Body.Close() //nolint:errcheck // read-only body
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status %d", resp.StatusCode)

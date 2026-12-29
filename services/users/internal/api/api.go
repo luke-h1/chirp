@@ -8,13 +8,17 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/luke-h1/chirp/pkg/authjwt"
+	"github.com/luke-h1/chirp/pkg/cachefill"
 	"github.com/luke-h1/chirp/pkg/events"
 	"github.com/luke-h1/chirp/pkg/httpx"
+	"github.com/luke-h1/chirp/pkg/metrics"
+	"github.com/luke-h1/chirp/pkg/redisx"
 	"github.com/luke-h1/chirp/pkg/snowflake"
 	"github.com/luke-h1/chirp/services/users/internal/db"
 	"github.com/redis/go-redis/v9"
@@ -25,6 +29,7 @@ const (
 	profileTTL      = 5 * time.Minute
 	maxIDPage       = 5000
 	foreignKeyError = "23503"
+	uniqueViolation = "23505"
 )
 
 type Profile struct {
@@ -45,14 +50,19 @@ func toProfile(p db.UsersProfile) Profile {
 }
 
 type API struct {
-	pool *pgxpool.Pool
-	q    *db.Queries
-	rdb  *redis.Client
-	log  *slog.Logger
+	pool  *pgxpool.Pool
+	q     *db.Queries
+	qRead *db.Queries
+	rdb   redis.UniversalClient
+	log   *slog.Logger
+	fill  cachefill.Group
 }
 
-func New(pool *pgxpool.Pool, rdb *redis.Client, log *slog.Logger) *API {
-	return &API{pool: pool, q: db.New(pool), rdb: rdb, log: log}
+func New(pool, readPool *pgxpool.Pool, rdb redis.UniversalClient, log *slog.Logger) *API {
+	if readPool == nil {
+		readPool = pool
+	}
+	return &API{pool: pool, q: db.New(pool), qRead: db.New(readPool), rdb: rdb, log: log}
 }
 
 func (a *API) Register(mux *http.ServeMux) {
@@ -60,8 +70,11 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/users/me", a.updateMe)
 	mux.HandleFunc("POST /v1/users/{id}/follow", a.follow)
 	mux.HandleFunc("DELETE /v1/users/{id}/follow", a.unfollow)
+	mux.HandleFunc("GET /v1/users/{id}/followers", a.listProfiles(func(ctx context.Context, id, before int64, limit int32) ([]int64, error) {
+		return a.listFollowers(ctx, id, before, limit)
+	}))
 	mux.HandleFunc("GET /v1/users/{id}/following", a.listProfiles(func(ctx context.Context, id, before int64, limit int32) ([]int64, error) {
-		return a.q.ListFollowing(ctx, db.ListFollowingParams{FollowerID: id, Before: before, Limit: limit})
+		return a.listFollowing(ctx, id, before, limit)
 	}))
 
 	mux.HandleFunc("POST /internal/v1/users", a.create)
@@ -81,11 +94,36 @@ func (a *API) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.q.CreateProfile(r.Context(), db.CreateProfileParams{ID: int64(req.ID), Handle: req.Handle}); err != nil {
+	if err := a.createProfile(r, req.ID, req.Handle); err != nil {
 		a.internal(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) createProfile(r *http.Request, id snowflake.ID, handle string) error {
+	err := a.q.CreateProfile(r.Context(), db.CreateProfileParams{ID: int64(id), Handle: handle})
+	if err == nil {
+		return nil
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Code != uniqueViolation {
+		return err
+	}
+
+	existing, getErr := a.q.GetProfileByHandle(r.Context(), handle)
+	if getErr != nil {
+		return err
+	}
+	if existing.ID == int64(id) {
+		return nil
+	}
+
+	// A previous signup created the profile, then auth rolled the credential back.
+	if err := a.q.DeleteProfile(r.Context(), existing.ID); err != nil {
+		return err
+	}
+	return a.q.CreateProfile(r.Context(), db.CreateProfileParams{ID: int64(id), Handle: handle})
 }
 
 func (a *API) followingIDs(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +147,10 @@ func (a *API) followingIDs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getByHandle(w http.ResponseWriter, r *http.Request) {
-	p, err := a.q.GetProfileByHandle(r.Context(), r.PathValue("handle"))
+	p, err := a.qRead.GetProfileByHandle(r.Context(), r.PathValue("handle"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		p, err = a.q.GetProfileByHandle(r.Context(), r.PathValue("handle"))
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "user not found")
 		return
@@ -130,8 +171,8 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		DisplayName string `json:"display_name"`
-		Bio         string `json:"bio"`
+		DisplayName *string `json:"display_name"`
+		Bio         *string `json:"bio"`
 	}
 
 	if err := httpx.ReadJSON(w, r, &req); err != nil {
@@ -139,7 +180,11 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.DisplayName) > 50 || len(req.Bio) > 160 {
+	if req.DisplayName != nil && utf8.RuneCountInString(*req.DisplayName) > 50 {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid", "display_name max 50, bio max 160")
+		return
+	}
+	if req.Bio != nil && utf8.RuneCountInString(*req.Bio) > 160 {
 		httpx.WriteError(w, http.StatusBadRequest, "invalid", "display_name max 50, bio max 160")
 		return
 	}
@@ -210,10 +255,16 @@ func (a *API) setFollow(w http.ResponseWriter, r *http.Request, follow bool) {
 		return events.Enqueue(ctx, tx, schema, events.StreamGraph, typ, events.FollowEvent{FollowerID: me.UserID, FolloweeID: target})
 	})
 
+	event := "follow"
+	if !follow {
+		event = "unfollow"
+	}
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == foreignKeyError {
+		metrics.Event(event, pgErr)
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "user not found")
 		return
 	}
+	metrics.Event(event, err)
 	if err != nil {
 		a.internal(w, r, err)
 		return
@@ -240,11 +291,6 @@ func (a *API) listProfiles(list edgeList) http.HandlerFunc {
 			return
 		}
 		profiles, err := a.profiles(r.Context(), toIDs(ids))
-		if err != nil {
-			a.internal(w, r, err)
-			return
-		}
-		profiles, err = a.profiles(r.Context(), toIDs(ids))
 		if err != nil {
 			a.internal(w, r, err)
 			return
@@ -309,6 +355,28 @@ func (a *API) followerIDs(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ids": toIDs(ids), "next_cursor": nextCursor(ids, limit)})
 }
 
+func (a *API) listFollowers(ctx context.Context, id, before int64, limit int32) ([]int64, error) {
+	ids, err := a.qRead.ListFollowers(ctx, db.ListFollowersParams{FolloweeID: id, Before: before, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return a.q.ListFollowers(ctx, db.ListFollowersParams{FolloweeID: id, Before: before, Limit: limit})
+	}
+	return ids, nil
+}
+
+func (a *API) listFollowing(ctx context.Context, id, before int64, limit int32) ([]int64, error) {
+	ids, err := a.qRead.ListFollowing(ctx, db.ListFollowingParams{FollowerID: id, Before: before, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return a.q.ListFollowing(ctx, db.ListFollowingParams{FollowerID: id, Before: before, Limit: limit})
+	}
+	return ids, nil
+}
+
 func (a *API) profiles(ctx context.Context, ids []snowflake.ID) (map[snowflake.ID]Profile, error) {
 	out := make(map[snowflake.ID]Profile, len(ids))
 
@@ -321,13 +389,15 @@ func (a *API) profiles(ctx context.Context, ids []snowflake.ID) (map[snowflake.I
 		keys[i] = cacheKey(id)
 	}
 
-	cached, err := a.rdb.MGet(ctx, keys...).Result()
+	cached, err := redisx.MGet(ctx, a.rdb, keys)
 	if err != nil {
+		metrics.CacheError("user")
 		a.log.WarnContext(ctx, "profile cache read failed", "err", err)
 		cached = make([]any, len(ids))
 	}
 
 	var missing []int64
+	hits := 0
 	for i, v := range cached {
 		s, ok := v.(string)
 		var p Profile
@@ -335,29 +405,111 @@ func (a *API) profiles(ctx context.Context, ids []snowflake.ID) (map[snowflake.I
 			missing = append(missing, int64(ids[i]))
 			continue
 		}
+		hits++
 		out[p.ID] = p
 	}
+	metrics.CacheHit("user", hits)
+	metrics.CacheMiss("user", len(missing))
 
 	if len(missing) == 0 {
 		return out, nil
 	}
 
-	rows, err := a.q.GetProfiles(ctx, missing)
+	missKeys := make([]string, len(missing))
+	for i, id := range missing {
+		missKeys[i] = cacheKey(snowflake.ID(id))
+	}
+	_ = cachefill.Fill(ctx, &a.fill, a.rdb, missKeys, a.missingProfileKeys, a.loadProfileKeys)
+	return a.readProfiles(ctx, ids, out)
+}
+
+func (a *API) missingProfileKeys(ctx context.Context, keys []string) ([]string, error) {
+	cached, err := redisx.MGet(ctx, a.rdb, keys)
+	if err != nil {
+		return keys, err
+	}
+	var missing []string
+	for i, v := range cached {
+		raw, ok := v.(string)
+		var p Profile
+		if !ok || json.Unmarshal([]byte(raw), &p) != nil {
+			missing = append(missing, keys[i])
+		}
+	}
+	return missing, nil
+}
+
+func (a *API) loadProfileKeys(ctx context.Context, keys []string) error {
+	missing := make([]int64, 0, len(keys))
+	for _, key := range keys {
+		id, err := snowflake.Parse(key[len("user:"):])
+		if err != nil {
+			return err
+		}
+		missing = append(missing, int64(id))
+	}
+	rows, err := a.qRead.GetProfiles(ctx, missing)
+	if err != nil {
+		return err
+	}
+	if len(rows) < len(missing) {
+		rows, err = a.q.GetProfiles(ctx, missing)
+		if err != nil {
+			return err
+		}
+	}
+	pipe := a.rdb.Pipeline()
+	for _, row := range rows {
+		p := toProfile(row)
+		b, _ := json.Marshal(p)
+		pipe.Set(ctx, cacheKey(p.ID), b, cachefill.Jitter(profileTTL))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		a.log.WarnContext(ctx, "profile cache write failed", "err", err)
+	}
+	return nil
+}
+
+func (a *API) readProfiles(ctx context.Context, ids []snowflake.ID, out map[snowflake.ID]Profile) (map[snowflake.ID]Profile, error) {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = cacheKey(id)
+	}
+	cached, err := redisx.MGet(ctx, a.rdb, keys)
+	if err != nil {
+		cached = make([]any, len(ids))
+	}
+	var missing []int64
+	for i, v := range cached {
+		raw, ok := v.(string)
+		var p Profile
+		if !ok || json.Unmarshal([]byte(raw), &p) != nil {
+			missing = append(missing, int64(ids[i]))
+			continue
+		}
+		out[p.ID] = p
+	}
+	if len(missing) == 0 {
+		return out, nil
+	}
+	missKeys := make([]string, len(missing))
+	for i, id := range missing {
+		missKeys[i] = cacheKey(snowflake.ID(id))
+	}
+	if err := a.loadProfileKeys(ctx, missKeys); err != nil {
+		return nil, err
+	}
+	cached, err = redisx.MGet(ctx, a.rdb, missKeys)
 	if err != nil {
 		return nil, err
 	}
-
-	pipe := a.rdb.Pipeline()
-
-	for _, row := range rows {
-		p := toProfile(row)
+	for _, v := range cached {
+		raw, ok := v.(string)
+		var p Profile
+		if !ok || json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
 		out[p.ID] = p
-		b, _ := json.Marshal(p)
-		pipe.Set(ctx, cacheKey(p.ID), b, profileTTL)
-	}
-
-	if _, err := pipe.Exec(ctx); err != nil {
-		a.log.WarnContext(ctx, "profile cache write failed", "err", err)
 	}
 	return out, nil
 }
@@ -367,7 +519,7 @@ func (a *API) invalidate(ctx context.Context, ids ...snowflake.ID) {
 	for i, id := range ids {
 		keys[i] = cacheKey(id)
 	}
-	if err := a.rdb.Del(ctx, keys...).Err(); err != nil {
+	if err := redisx.Del(ctx, a.rdb, keys...); err != nil {
 		a.log.WarnContext(ctx, "profile cache invalidate failed", "err", err)
 	}
 }

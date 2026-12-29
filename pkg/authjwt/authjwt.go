@@ -135,11 +135,15 @@ func PrincipalFrom(ctx context.Context) (Principal, bool) {
 
 func TrustGatewayHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner := r
 		if raw := r.Header.Get(HeaderUserID); raw != "" {
 			if id, err := snowflake.Parse(raw); err == nil {
-				r = r.WithContext(WithPrincipal(r.Context(), Principal{UserID: id, Handle: r.Header.Get(HeaderHandle)}))
+				inner = r.WithContext(WithPrincipal(r.Context(), Principal{UserID: id, Handle: r.Header.Get(HeaderHandle)}))
 			}
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, inner)
+		// ServeMux writes Pattern on the request it received. Copy it back so
+		// outer middleware can label metrics with the route, not the raw path.
+		r.Pattern = inner.Pattern
 	})
 }

@@ -1,4 +1,5 @@
 .env
 tmp/
 bin/
-loadtest/users.json
+load-test/users.json
+node_modules/

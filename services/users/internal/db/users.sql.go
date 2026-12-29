@@ -59,6 +59,15 @@ func (q *Queries) DeleteFollow(ctx context.Context, arg DeleteFollowParams) (int
 	return result.RowsAffected(), nil
 }
 
+const deleteProfile = `-- name: DeleteProfile :exec
+DELETE FROM users.profiles WHERE id = $1
+`
+
+func (q *Queries) DeleteProfile(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteProfile, id)
+	return err
+}
+
 const getProfile = `-- name: GetProfile :one
 SELECT id, handle, display_name, bio, followers_count, following_count, created_at FROM users.profiles WHERE id = $1
 `
@@ -245,14 +254,17 @@ func (q *Queries) ListFollowingWithMinFollowers(ctx context.Context, arg ListFol
 }
 
 const updateProfile = `-- name: UpdateProfile :one
-UPDATE users.profiles SET display_name = $2, bio = $3 WHERE id = $1
+UPDATE users.profiles
+SET display_name = COALESCE($2, display_name),
+    bio = COALESCE($3, bio)
+WHERE id = $1
 RETURNING id, handle, display_name, bio, followers_count, following_count, created_at
 `
 
 type UpdateProfileParams struct {
 	ID          int64
-	DisplayName string
-	Bio         string
+	DisplayName *string
+	Bio         *string
 }
 
 func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (UsersProfile, error) {

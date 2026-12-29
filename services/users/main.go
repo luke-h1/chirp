@@ -18,7 +18,7 @@ func main() {
 		Redis:         true,
 		TrustIdentity: true,
 	}, func(_ context.Context, d app.Deps, mux *http.ServeMux) ([]app.Background, error) {
-		api.New(d.Pool, d.Redis, d.Log).Register(mux)
+		api.New(d.Pool, d.ReadPool, d.Redis, d.Log).Register(mux)
 		relay := &events.Relay{Pool: d.Pool, Redis: d.Redis, Schema: "users", Log: d.Log}
 		return []app.Background{relay.Run}, nil
 	})

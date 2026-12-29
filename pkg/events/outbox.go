@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/luke-h1/chirp/pkg/metrics"
 	"github.com/luke-h1/chirp/pkg/requestid"
 	"github.com/redis/go-redis/v9"
 )
@@ -72,7 +73,10 @@ func (r *Relay) Run(ctx context.Context) error {
 	for {
 		n, err := r.relayOnce(ctx, query, batch, maxLen)
 		if err != nil && ctx.Err() == nil {
+			metrics.Outbox.WithLabelValues(r.Schema, "error").Inc()
 			r.Log.ErrorContext(ctx, "outbox relay failed", "err", err)
+		} else if n > 0 {
+			metrics.Outbox.WithLabelValues(r.Schema, "ok").Add(float64(n))
 		}
 
 		if n == batch {
@@ -92,10 +96,10 @@ func (r *Relay) relayOnce(ctx context.Context, query string, batch int, maxLen i
 	n := 0
 	err := pgx.BeginFunc(ctx, r.Pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, query, batch)
-
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 
 		type row struct {
 			id                     int64

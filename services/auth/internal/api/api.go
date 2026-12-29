@@ -7,6 +7,7 @@ import (
 
 	"github.com/luke-h1/chirp/pkg/authjwt"
 	"github.com/luke-h1/chirp/pkg/httpx"
+	"github.com/luke-h1/chirp/pkg/metrics"
 	"github.com/luke-h1/chirp/services/auth/internal/service"
 )
 
@@ -50,6 +51,7 @@ func (a *API) signup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tokens, err := a.svc.Signup(r.Context(), req.Handle, req.Password)
+	metrics.Event("signup", err)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -64,6 +66,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tokens, err := a.svc.Login(r.Context(), req.Handle, req.Password)
+	metrics.Event("login", err)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -78,6 +81,7 @@ func (a *API) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tokens, err := a.svc.Refresh(r.Context(), req.RefreshToken)
+	metrics.Event("refresh", err)
 	if err != nil {
 		a.fail(w, r, err)
 		return

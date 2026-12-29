@@ -20,7 +20,7 @@ func Health(mux *http.ServeMux, checks ...ReadyCheck) {
 
 		for _, check := range checks {
 			if err := check(ctx); err != nil {
-				WriteError(w, http.StatusServiceUnavailable, "not_ready", err.Error())
+				WriteError(w, http.StatusServiceUnavailable, "not_ready", "not ready")
 				return
 			}
 		}

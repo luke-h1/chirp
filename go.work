@@ -5,6 +5,8 @@ use (
 	./services/auth
 	./services/fanout-worker
 	./services/gateway
+	./services/timeline
 	./services/tweets
 	./services/users
+	./tools/seed
 )

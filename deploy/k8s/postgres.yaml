@@ -8,6 +8,7 @@ data:
     CREATE ROLE auth   LOGIN PASSWORD 'auth';
     CREATE ROLE users  LOGIN PASSWORD 'users';
     CREATE ROLE tweets LOGIN PASSWORD 'tweets';
+    CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD 'replicator';
     GRANT CREATE ON DATABASE chirp TO auth, users, tweets;
 ---
 apiVersion: v1
@@ -37,6 +38,21 @@ spec:
       containers:
         - name: postgres
           image: postgres:17-alpine
+          command: ['sh', '-c']
+          args:
+            - |
+              set -e
+              docker-entrypoint.sh postgres \
+                -c wal_level=replica \
+                -c max_wal_senders=10 \
+                -c hot_standby=on &
+              pid=$!
+              until pg_isready -U postgres -d chirp; do sleep 1; done
+              if ! grep -q 'host replication' "$PGDATA/pg_hba.conf"; then
+                echo 'host replication all all scram-sha-256' >> "$PGDATA/pg_hba.conf"
+                psql -U postgres -d chirp -c 'SELECT pg_reload_conf();'
+              fi
+              wait "$pid"
           env:
             - { name: POSTGRES_DB, value: chirp }
             - { name: POSTGRES_USER, value: postgres }
@@ -56,6 +72,90 @@ spec:
       volumes:
         - name: init
           configMap: { name: postgres-init }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 2Gi }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-replica-init
+  namespace: chirp
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: init
+          image: postgres:17-alpine
+          env:
+            - { name: PGPASSWORD, value: postgres }
+          command: ['sh', '-c']
+          args:
+            - |
+              until pg_isready -h postgres -U postgres -d chirp; do sleep 1; done
+              psql -h postgres -U postgres -d chirp -tc "SELECT 1 FROM pg_roles WHERE rolname = 'replicator'" | grep -q 1 \
+                || psql -h postgres -U postgres -d chirp -c "CREATE ROLE replicator WITH REPLICATION LOGIN PASSWORD 'replicator';"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-replica
+  namespace: chirp
+spec:
+  selector: { app: postgres-replica }
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-replica
+  namespace: chirp
+spec:
+  serviceName: postgres-replica
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres-replica }
+  template:
+    metadata:
+      labels: { app: postgres-replica }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: PGPASSWORD, value: replicator }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          command: ['sh', '-c']
+          args:
+            - |
+              set -e
+              if [ ! -s "$PGDATA/PG_VERSION" ]; then
+                until pg_basebackup -h postgres -D "$PGDATA" -U replicator -Fp -Xs -P -R; do
+                  rm -rf "$PGDATA"
+                  mkdir -p "$PGDATA"
+                  sleep 2
+                done
+              fi
+              chown -R postgres:postgres "$PGDATA"
+              chmod 700 "$PGDATA"
+              exec gosu postgres postgres
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, postgres, -d, chirp]
+            periodSeconds: 3
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -1,0 +1,15 @@
+id: k6-no-nodejs-ts
+valid:
+  - |
+    import http from 'k6/http'
+  - |
+    import { check } from 'k6'
+invalid:
+  - |
+    import fs from 'node:fs'
+  - |
+    import { readFile } from 'node:fs'
+  - |
+    import path from 'path'
+  - |
+    import http from 'http'

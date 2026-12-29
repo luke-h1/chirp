@@ -33,7 +33,11 @@ spec:
                 name: DATABASE_URL,
                 value: 'postgres://auth:auth@postgres:5432/chirp?sslmode=disable',
               }
-            - { name: REDIS_URL, value: 'redis://redis:6379/0' }
+            - { name: REDIS_CLUSTER, value: 'true' }
+            - {
+                name: REDIS_ADDRS,
+                value: 'redis-0.redis:6379,redis-1.redis:6379,redis-2.redis:6379,redis-3.redis:6379,redis-4.redis:6379,redis-5.redis:6379',
+              }
             - { name: USERS_URL, value: 'http://users:8080' }
           ports:
             - containerPort: 8080

@@ -35,7 +35,7 @@ func main() {
 			return nil, err
 		}
 
-		svc, err := tweets.New(deps.Pool, deps.Redis, deps.IDs, deps.Log, cfg)
+		svc, err := tweets.New(deps.Pool, deps.ReadPool, deps.Redis, deps.IDs, deps.Log, cfg)
 		if err != nil {
 			return nil, err
 		}

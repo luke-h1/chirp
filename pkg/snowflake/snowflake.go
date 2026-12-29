@@ -62,7 +62,7 @@ type Generator struct {
 
 func New(workerID int64) (*Generator, error) {
 	if workerID < 0 || workerID > MaxWorkerID {
-		return nil, fmt.Errorf("snowflake: worker id %id out of range [0, %d]", workerID, MaxWorkerID)
+		return nil, fmt.Errorf("snowflake: worker id %d out of range [0, %d]", workerID, MaxWorkerID)
 	}
 
 	return &Generator{workerID: workerID, lastMs: -1, now: time.Now}, nil
@@ -87,7 +87,7 @@ func (g *Generator) Next() (ID, error) {
 	} else {
 		g.seq = 0
 	}
-	g.lastMs = 0
+	g.lastMs = ms
 	return ID(ms<<timeShift | g.workerID<<workerShift | g.seq), nil
 }
 

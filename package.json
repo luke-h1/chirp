@@ -1,0 +1,30 @@
+{
+  "name": "chirp",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.14",
+  "workspaces": [
+    "load-test"
+  ],
+  "scripts": {
+    "format:check": "oxfmt --check load-test oxlint.config.ts package.json tsconfig.json ast-grep sgconfig.yml .oxfmtrc.json tools/oxlint",
+    "format:fix": "oxfmt load-test oxlint.config.ts package.json tsconfig.json ast-grep sgconfig.yml .oxfmtrc.json tools/oxlint",
+    "lint:check": "oxlint -c oxlint.config.ts --deny-warnings && ast-grep test --skip-snapshot-tests && ast-grep scan",
+    "lint:fix": "oxlint -c oxlint.config.ts --fix",
+    "ts:check": "bun run --filter '*' ts:check"
+  },
+  "devDependencies": {
+    "@ast-grep/cli": "^0.43.0",
+    "@nkzw/oxlint-config": "^2.0.1",
+    "@oxlint/plugins": "1.86.0",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
+    "oxfmt": "0.71.0",
+    "oxlint": "1.86.0",
+    "oxlint-tsgolint": "7.0.2003",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "bun": ">=1.3.14"
+  }
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/luke-h1/chirp/pkg/authjwt"
 	"github.com/luke-h1/chirp/pkg/httpx"
+	"github.com/luke-h1/chirp/pkg/metrics"
 	"github.com/luke-h1/chirp/pkg/snowflake"
 	"github.com/luke-h1/chirp/services/tweets/internal/tweets"
 )
@@ -58,6 +59,7 @@ func (a *API) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, err := a.svc.Create(r.Context(), me, req.Text, req.ReplyToID)
+	metrics.Event("tweet_create", err)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -78,7 +80,7 @@ func (a *API) retweet(w http.ResponseWriter, r *http.Request) {
 	}
 
 	t, err := a.svc.Retweet(r.Context(), me, id)
-
+	metrics.Event("retweet", err)
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -110,7 +112,7 @@ func (a *API) replies(w http.ResponseWriter, r *http.Request) {
 	id, ok := httpx.PathID(r, "id")
 	cursor, err := httpx.Cursor(r)
 	if !ok || err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "ivalid id or cursor")
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "invalid id or cursor")
 		return
 	}
 	limit := httpx.Limit(r)
@@ -196,11 +198,28 @@ func (a *API) withTweet(fn func(ctx context.Context, user, id snowflake.ID) erro
 			return
 		}
 
-		if err := fn(r.Context(), me, id); err != nil {
+		err := fn(r.Context(), me, id)
+		metrics.Event(tweetEvent(r), err)
+		if err != nil {
 			a.fail(w, r, err)
 			return
 		}
 		w.WriteHeader(status)
+	}
+}
+
+func tweetEvent(r *http.Request) string {
+	switch r.Pattern {
+	case "DELETE /v1/tweets/{id}":
+		return "tweet_delete"
+	case "POST /v1/tweets/{id}/like":
+		return "like"
+	case "DELETE /v1/tweets/{id}/like":
+		return "unlike"
+	case "DELETE /v1/tweets/{id}/retweet":
+		return "unretweet"
+	default:
+		return "tweet_write"
 	}
 }
 

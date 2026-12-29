@@ -15,8 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/luke-h1/chirp/pkg/cachefill"
 	"github.com/luke-h1/chirp/pkg/events"
 	"github.com/luke-h1/chirp/pkg/feed"
+	"github.com/luke-h1/chirp/pkg/metrics"
+	"github.com/luke-h1/chirp/pkg/redisx"
 	"github.com/luke-h1/chirp/pkg/snowflake"
 	"github.com/luke-h1/chirp/services/tweets/internal/db"
 )
@@ -64,19 +67,24 @@ type Config struct {
 }
 
 type Service struct {
-	pool *pgxpool.Pool
-	q    *db.Queries
-	rdb  *redis.Client
-	ids  IDGenerator
-	log  *slog.Logger
-	cfg  Config
+	pool  *pgxpool.Pool
+	q     *db.Queries
+	qRead *db.Queries
+	rdb   redis.UniversalClient
+	ids   IDGenerator
+	log   *slog.Logger
+	cfg   Config
+	fill  cachefill.Group
 }
 
-func New(pool *pgxpool.Pool, rdb *redis.Client, ids IDGenerator, log *slog.Logger, cfg Config) (*Service, error) {
+func New(pool, readPool *pgxpool.Pool, rdb redis.UniversalClient, ids IDGenerator, log *slog.Logger, cfg Config) (*Service, error) {
 	if cfg.BodyTTL >= cfg.CounterTTL {
 		return nil, fmt.Errorf("tweets: BodyTTL (%s) must be shorter than CounterTTL (%s)", cfg.BodyTTL, cfg.CounterTTL)
 	}
-	return &Service{pool: pool, q: db.New(pool), rdb: rdb, ids: ids, log: log, cfg: cfg}, nil
+	if readPool == nil {
+		readPool = pool
+	}
+	return &Service{pool: pool, q: db.New(pool), qRead: db.New(readPool), rdb: rdb, ids: ids, log: log, cfg: cfg}, nil
 }
 
 func (s *Service) Create(ctx context.Context, author snowflake.ID, text string, replyTo *snowflake.ID) (Tweet, error) {
@@ -215,6 +223,13 @@ func (s *Service) afterDelete(ctx context.Context, author, id snowflake.ID) {
 }
 
 func (s *Service) Like(ctx context.Context, user, id snowflake.ID) error {
+	row, err := s.q.GetTweet(ctx, int64(id))
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.DeletedAt != nil) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
 	n, err := s.q.InsertLike(ctx, db.InsertLikeParams{TweetID: int64(id), UserID: int64(user)})
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == foreignError {
 		return ErrNotFound
@@ -289,7 +304,97 @@ func (s *Service) bodies(ctx context.Context, ids []snowflake.ID) (map[snowflake
 	for i, id := range ids {
 		keys[i] = bodyKey(id)
 	}
-	cached, err := s.rdb.MGet(ctx, keys...).Result()
+	cached, err := redisx.MGet(ctx, s.rdb, keys)
+	if err != nil {
+		metrics.CacheError("tweet")
+		s.log.WarnContext(ctx, "tweet cache read failed", "err", err)
+		cached = make([]any, len(ids))
+	}
+	var missing []int64
+	hits := 0
+	for i, v := range cached {
+		raw, ok := v.(string)
+		var t Tweet
+		if !ok || json.Unmarshal([]byte(raw), &t) != nil {
+			missing = append(missing, int64(ids[i]))
+			continue
+		}
+		hits++
+		if !t.Deleted {
+			out[t.ID] = t
+		}
+	}
+	metrics.CacheHit("tweet", hits)
+	metrics.CacheMiss("tweet", len(missing))
+	if len(missing) == 0 {
+		return out, nil
+	}
+	missKeys := make([]string, len(missing))
+	for i, id := range missing {
+		missKeys[i] = bodyKey(snowflake.ID(id))
+	}
+	_ = cachefill.Fill(ctx, &s.fill, s.rdb, missKeys, s.missingBodyKeys, s.loadBodyKeys)
+	return s.readBodies(ctx, ids, out)
+}
+
+func (s *Service) missingBodyKeys(ctx context.Context, keys []string) ([]string, error) {
+	cached, err := redisx.MGet(ctx, s.rdb, keys)
+	if err != nil {
+		return keys, err
+	}
+	var missing []string
+	for i, v := range cached {
+		raw, ok := v.(string)
+		var t Tweet
+		if !ok || json.Unmarshal([]byte(raw), &t) != nil {
+			missing = append(missing, keys[i])
+		}
+	}
+	return missing, nil
+}
+
+func (s *Service) loadBodyKeys(ctx context.Context, keys []string) error {
+	missing := make([]int64, 0, len(keys))
+	for _, key := range keys {
+		id, err := parseBodyKey(key)
+		if err != nil {
+			return err
+		}
+		missing = append(missing, id)
+	}
+	rows, err := s.qRead.GetTweets(ctx, missing)
+	if err != nil {
+		return err
+	}
+	if len(rows) < len(missing) {
+		rows, err = s.q.GetTweets(ctx, missing)
+		if err != nil {
+			return err
+		}
+	}
+	found := make(map[int64]bool, len(rows))
+	pipe := s.rdb.Pipeline()
+	for _, r := range rows {
+		found[r.ID] = true
+		s.cacheBody(ctx, pipe, fromRow(r))
+	}
+	for _, id := range missing {
+		if !found[id] {
+			s.cacheBody(ctx, pipe, Tweet{ID: snowflake.ID(id), Deleted: true})
+		}
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		s.log.WarnContext(ctx, "tweet cache write failed", "err", err)
+	}
+	return nil
+}
+
+func (s *Service) readBodies(ctx context.Context, ids []snowflake.ID, out map[snowflake.ID]Tweet) (map[snowflake.ID]Tweet, error) {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = bodyKey(id)
+	}
+	cached, err := redisx.MGet(ctx, s.rdb, keys)
 	if err != nil {
 		s.log.WarnContext(ctx, "tweet cache read failed", "err", err)
 		cached = make([]any, len(ids))
@@ -309,29 +414,43 @@ func (s *Service) bodies(ctx context.Context, ids []snowflake.ID) (map[snowflake
 	if len(missing) == 0 {
 		return out, nil
 	}
-	rows, err := s.q.GetTweets(ctx, missing)
+	if err := s.loadBodyKeys(ctx, bodyKeys(missing)); err != nil {
+		return nil, err
+	}
+	cached, err = redisx.MGet(ctx, s.rdb, bodyKeys(missing))
 	if err != nil {
 		return nil, err
 	}
-	found := make(map[int64]bool, len(rows))
-	pipe := s.rdb.Pipeline()
-	for _, r := range rows {
-		found[r.ID] = true
-		t := fromRow(r)
-		s.cacheBody(ctx, pipe, t)
+	for i, v := range cached {
+		raw, ok := v.(string)
+		var t Tweet
+		if !ok || json.Unmarshal([]byte(raw), &t) != nil {
+			continue
+		}
+		if t.ID == 0 {
+			t.ID = snowflake.ID(missing[i])
+		}
 		if !t.Deleted {
 			out[t.ID] = t
 		}
 	}
-	for _, id := range missing {
-		if !found[id] {
-			s.cacheBody(ctx, pipe, Tweet{ID: snowflake.ID(id), Deleted: true})
-		}
-	}
-	if _, err := pipe.Exec(ctx); err != nil {
-		s.log.WarnContext(ctx, "tweet cache write failed", "err", err)
-	}
 	return out, nil
+}
+
+func bodyKeys(ids []int64) []string {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = bodyKey(snowflake.ID(id))
+	}
+	return keys
+}
+
+func parseBodyKey(key string) (int64, error) {
+	id, err := snowflake.Parse(key[len("tweet:"):])
+	if err != nil {
+		return 0, err
+	}
+	return int64(id), nil
 }
 
 func (s *Service) cacheBody(ctx context.Context, p redis.Pipeliner, t Tweet) {
@@ -340,7 +459,7 @@ func (s *Service) cacheBody(ctx context.Context, p redis.Pipeliner, t Tweet) {
 	}
 	t.Retweeted = nil
 	b, _ := json.Marshal(t)
-	p.Set(ctx, bodyKey(t.ID), b, s.cfg.BodyTTL)
+	p.Set(ctx, bodyKey(t.ID), b, cachefill.Jitter(s.cfg.BodyTTL))
 }
 
 func (s *Service) AuthorTweetIDs(ctx context.Context, author, before snowflake.ID, limit int) ([]snowflake.ID, error) {
@@ -356,11 +475,20 @@ func (s *Service) AuthorTweetIDs(ctx context.Context, author, before snowflake.I
 	if len(ids) > 0 {
 		from = ids[len(ids)-1]
 	}
-	rows, err := s.q.ListAuthorTweetIDs(ctx, db.ListAuthorTweetIDsParams{
-		AuthorID: int64(author), Before: beforeOrMax(from), Limit: int32(limit - len(ids)), //nolint:gosec // limit is bounded by the caller
+	need := int32(limit - len(ids)) //nolint:gosec // limit is bounded by the caller
+	rows, err := s.qRead.ListAuthorTweetIDs(ctx, db.ListAuthorTweetIDsParams{
+		AuthorID: int64(author), Before: beforeOrMax(from), Limit: need,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if int32(len(rows)) < need { //nolint:gosec // len is bounded by need
+		rows, err = s.q.ListAuthorTweetIDs(ctx, db.ListAuthorTweetIDsParams{
+			AuthorID: int64(author), Before: beforeOrMax(from), Limit: need,
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, r := range rows {
 		ids = append(ids, snowflake.ID(r))
@@ -369,9 +497,16 @@ func (s *Service) AuthorTweetIDs(ctx context.Context, author, before snowflake.I
 }
 
 func (s *Service) Replies(ctx context.Context, id, before snowflake.ID, limit int) ([]snowflake.ID, error) {
-	rows, err := s.q.ListReplyIDs(ctx, db.ListReplyIDsParams{ReplyToID: toInt64(&id), Before: beforeOrMax(before), Limit: int32(limit)}) //nolint:gosec // limit is bounded by the caller
+	arg := db.ListReplyIDsParams{ReplyToID: toInt64(&id), Before: beforeOrMax(before), Limit: int32(limit)} //nolint:gosec // limit is bounded by the caller
+	rows, err := s.qRead.ListReplyIDs(ctx, arg)
 	if err != nil {
 		return nil, err
+	}
+	if len(rows) < limit {
+		rows, err = s.q.ListReplyIDs(ctx, arg)
+		if err != nil {
+			return nil, err
+		}
 	}
 	out := make([]snowflake.ID, len(rows))
 	for i, r := range rows {

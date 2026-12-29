@@ -33,7 +33,15 @@ spec:
                 name: DATABASE_URL,
                 value: 'postgres://tweets:tweets@postgres:5432/chirp?sslmode=disable',
               }
-            - { name: REDIS_URL, value: 'redis://redis:6379/0' }
+            - {
+                name: DATABASE_READ_URL,
+                value: 'postgres://tweets:tweets@postgres-replica:5432/chirp?sslmode=disable',
+              }
+            - { name: REDIS_CLUSTER, value: 'true' }
+            - {
+                name: REDIS_ADDRS,
+                value: 'redis-0.redis:6379,redis-1.redis:6379,redis-2.redis:6379,redis-3.redis:6379,redis-4.redis:6379,redis-5.redis:6379',
+              }
           ports:
             - containerPort: 8080
           readinessProbe:

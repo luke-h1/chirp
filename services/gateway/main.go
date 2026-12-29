@@ -27,6 +27,7 @@ func main() {
 		limits := gateway.Limits{
 			AuthIP: rule(&e, "auth_ip", "RATE_AUTH_IP", 5, 20),
 			User:   rule(&e, "user", "RATE_USER", 20, 40),
+			IP:     rule(&e, "ip", "RATE_IP", 500, 1000),
 		}
 
 		if e.Bool("RATE_LIMIT_ENABLED", true) {

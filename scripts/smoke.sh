@@ -59,8 +59,9 @@ signup() {
 
 echo "== data"
 kubectl -n chirp exec statefulset/postgres -- pg_isready -q
-[[ $(kubectl -n chirp exec statefulset/redis -- redis-cli ping) == PONG ]]
-echo "postgres and redis answer: ok"
+kubectl -n chirp exec statefulset/postgres-replica -- pg_isready -q
+kubectl -n chirp exec statefulset/redis -- redis-cli cluster info | grep -q 'cluster_state:ok'
+echo "postgres primary, replica, and redis cluster answer: ok"
 at_least auth || {
   echo "stage $STAGE: pass"; exit 0
 }
@@ -97,6 +98,11 @@ if at_least full; then
   echo "tweet fanned out to follower: ok"
 fi
 
+expect 200 "$(call PATCH /v1/users/me '{"display_name":"Alice","bio":"keep-me"}' "$alice")" >/dev/null
+patched=$(expect 200 "$(call PATCH /v1/users/me '{"display_name":"Alice A"}' "$alice")")
+grep -q '"bio":"keep-me"' <<<"$patched"
+echo "partial profile update keeps omitted fields: ok"
+
 expect 204 "$(call POST "/v1/tweets/$tweet_id/like" '' "$bob")" >/dev/null
 liked() { grep -q '"like_count":1' <<<"$(body GET "/v1/tweets/$tweet_id" '' "$bob")"; }
 eventually "like_count never reached 1" liked
@@ -118,6 +124,7 @@ if at_least full; then
   eventually "deleted tweet still in bob's home timeline" gone
 fi
 expect 404 "$(call GET "/v1/tweets/$tweet_id" '' "$bob")" >/dev/null
+expect 404 "$(call POST "/v1/tweets/$tweet_id/like" '' "$bob")" >/dev/null
 echo "only author can delete, deleted tweet hidden: ok"
 
 echo "== unfollow"

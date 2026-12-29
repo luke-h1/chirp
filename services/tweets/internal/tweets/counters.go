@@ -27,7 +27,6 @@ if redis.call("EXISTS", KEYS[1]) == 0 then
 end
 local v = redis.call("HINCRBY", KEYS[1], ARGV[1], ARGV[2])
 redis.call("PERSIST", KEYS[1])
-redis.call("SADD", KEYS[2], ARGV[3])
 return v`)
 
 func counterKey(id snowflake.ID) string { return "tc:" + id.String() }
@@ -35,8 +34,11 @@ func counterKey(id snowflake.ID) string { return "tc:" + id.String() }
 func (s *Service) bump(ctx context.Context, id snowflake.ID, field string, delta int64) {
 	key := counterKey(id)
 	for range 2 {
-		err := incrScript.Run(ctx, s.rdb, []string{key, dirtyKey}, field, delta, id.String()).Err()
+		err := incrScript.Run(ctx, s.rdb, []string{key}, field, delta).Err()
 		if err == nil {
+			if err := s.rdb.SAdd(ctx, dirtyKey, id.String()).Err(); err != nil {
+				s.log.WarnContext(ctx, "counter dirty mark failed", "tweet_id", id, "err", err)
+			}
 			return
 		}
 

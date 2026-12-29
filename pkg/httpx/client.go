@@ -12,8 +12,16 @@ import (
 	"github.com/luke-h1/chirp/pkg/requestid"
 )
 
+func NewTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 256
+	t.MaxIdleConnsPerHost = 128
+	t.IdleConnTimeout = 90 * time.Second
+	return t
+}
+
 func NewClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: PropagateRequestID(http.DefaultTransport)}
+	return &http.Client{Timeout: timeout, Transport: PropagateRequestID(NewTransport())}
 }
 
 func PropagateRequestID(next http.RoundTripper) http.RoundTripper {

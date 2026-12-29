@@ -1,0 +1,775 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: chirp
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+    scrape_configs:
+      - job_name: chirp
+        metrics_path: /metrics
+        static_configs:
+          - targets:
+              - gateway:8080
+              - auth:8080
+              - users:8080
+              - tweets:8080
+              - timeline:8080
+              - fanout-worker:8080
+      - job_name: redis
+        metrics_path: /scrape
+        static_configs:
+          - targets:
+              - redis://redis-0.redis:6379
+              - redis://redis-1.redis:6379
+              - redis://redis-2.redis:6379
+              - redis://redis-3.redis:6379
+              - redis://redis-4.redis:6379
+              - redis://redis-5.redis:6379
+        relabel_configs:
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: redis-exporter:9121
+      - job_name: postgres
+        static_configs:
+          - targets: ['postgres-exporter:9187']
+      - job_name: postgres-replica
+        static_configs:
+          - targets: ['postgres-replica-exporter:9187']
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: chirp
+spec:
+  selector: { app: prometheus }
+  ports:
+    - port: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: chirp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: prometheus }
+  template:
+    metadata:
+      labels: { app: prometheus }
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.5.0
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+          ports:
+            - containerPort: 9090
+          volumeMounts:
+            - { name: config, mountPath: /etc/prometheus }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+      volumes:
+        - name: config
+          configMap: { name: prometheus-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-exporter
+  namespace: chirp
+spec:
+  selector: { app: redis-exporter }
+  ports:
+    - port: 9121
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-exporter
+  namespace: chirp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis-exporter }
+  template:
+    metadata:
+      labels: { app: redis-exporter }
+    spec:
+      containers:
+        - name: redis-exporter
+          image: oliver006/redis_exporter:v1.74.0
+          args:
+            - --redis.addr=redis://redis-0.redis:6379
+            - --is-cluster
+          ports:
+            - containerPort: 9121
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-exporter
+  namespace: chirp
+spec:
+  selector: { app: postgres-exporter }
+  ports:
+    - port: 9187
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  namespace: chirp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres-exporter }
+  template:
+    metadata:
+      labels: { app: postgres-exporter }
+    spec:
+      containers:
+        - name: postgres-exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+          env:
+            - {
+                name: DATA_SOURCE_NAME,
+                value: 'postgresql://postgres:postgres@postgres:5432/chirp?sslmode=disable',
+              }
+          ports:
+            - containerPort: 9187
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-replica-exporter
+  namespace: chirp
+spec:
+  selector: { app: postgres-replica-exporter }
+  ports:
+    - port: 9187
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-replica-exporter
+  namespace: chirp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres-replica-exporter }
+  template:
+    metadata:
+      labels: { app: postgres-replica-exporter }
+    spec:
+      containers:
+        - name: postgres-exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+          env:
+            - {
+                name: DATA_SOURCE_NAME,
+                value: 'postgresql://postgres:postgres@postgres-replica:5432/chirp?sslmode=disable',
+              }
+          ports:
+            - containerPort: 9187
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasources
+  namespace: chirp
+data:
+  datasources.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+  namespace: chirp
+data:
+  dashboards.yml: |
+    apiVersion: 1
+    providers:
+      - name: chirp
+        folder: Chirp
+        type: file
+        options:
+          path: /var/lib/grafana/dashboards
+  chirp.json: |
+    {
+      "title": "Chirp API",
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "refresh": "5s",
+      "time": {
+        "from": "now-15m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "timeseries",
+          "title": "Request rate by service",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "expr": "sum by (service) (rate(chirp_http_requests_total[1m]))",
+              "legendFormat": "{{service}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "p95 latency by service",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 0
+          },
+          "targets": [
+            {
+              "expr": "histogram_quantile(0.95, sum by (service, le) (rate(chirp_http_request_duration_seconds_bucket[1m])))",
+              "legendFormat": "{{service}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            }
+          }
+        },
+        {
+          "id": 3,
+          "type": "timeseries",
+          "title": "5xx rate by service",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 8
+          },
+          "targets": [
+            {
+              "expr": "sum by (service) (rate(chirp_http_requests_total{status=~\"5..\"}[1m]))",
+              "legendFormat": "{{service}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "In-flight HTTP requests",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 8
+          },
+          "targets": [
+            {
+              "expr": "chirp_http_inflight_requests",
+              "legendFormat": "{{service}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Product events ok",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 16
+          },
+          "targets": [
+            {
+              "expr": "sum by (event) (rate(chirp_product_events_total{result=\"ok\"}[1m]))",
+              "legendFormat": "{{event}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Product events failed",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 16
+          },
+          "targets": [
+            {
+              "expr": "sum by (event) (rate(chirp_product_events_total{result=\"error\"}[1m]))",
+              "legendFormat": "{{event}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "Tweets created vs failed",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 24
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(chirp_product_events_total{event=\"tweet_create\",result=\"ok\"}[1m]))",
+              "legendFormat": "created",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(rate(chirp_product_events_total{event=\"tweet_create\",result=\"error\"}[1m]))",
+              "legendFormat": "failed",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "App cache lookups",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 24
+          },
+          "targets": [
+            {
+              "expr": "sum by (cache, result) (rate(chirp_cache_requests_total[1m]))",
+              "legendFormat": "{{cache}} {{result}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "App cache hit ratio",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 32
+          },
+          "targets": [
+            {
+              "expr": "sum by (cache) (rate(chirp_cache_requests_total{result=\"hit\"}[5m])) / clamp_min(sum by (cache) (rate(chirp_cache_requests_total{result=~\"hit|miss\"}[5m])), 1e-9)",
+              "legendFormat": "{{cache}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit"
+            }
+          }
+        },
+        {
+          "id": 13,
+          "type": "timeseries",
+          "title": "Redis keyspace hits and misses",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 32
+          },
+          "targets": [
+            {
+              "expr": "sum(rate(redis_keyspace_hits_total[1m]))",
+              "legendFormat": "hits",
+              "refId": "A"
+            },
+            {
+              "expr": "sum(rate(redis_keyspace_misses_total[1m]))",
+              "legendFormat": "misses",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "timeseries",
+          "title": "Redis cluster memory",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 40
+          },
+          "targets": [
+            {
+              "expr": "redis_memory_used_bytes",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "id": 14,
+          "type": "timeseries",
+          "title": "Redis connected clients",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 40
+          },
+          "targets": [
+            {
+              "expr": "redis_connected_clients",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Postgres connections",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 48
+          },
+          "targets": [
+            {
+              "expr": "pg_stat_activity_count",
+              "legendFormat": "{{job}} {{datname}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Postgres replica lag",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 48
+          },
+          "targets": [
+            {
+              "expr": "pg_replication_lag_seconds",
+              "legendFormat": "{{job}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            }
+          }
+        },
+        {
+          "id": 15,
+          "type": "timeseries",
+          "title": "Postgres WAL bytes behind",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 56
+          },
+          "targets": [
+            {
+              "expr": "pg_stat_replication_pg_wal_lsn_diff",
+              "legendFormat": "{{job}} {{application_name}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "id": 16,
+          "type": "timeseries",
+          "title": "Fanout stream lag",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 56
+          },
+          "targets": [
+            {
+              "expr": "chirp_stream_lag",
+              "legendFormat": "{{stream}} lag",
+              "refId": "A"
+            },
+            {
+              "expr": "chirp_stream_pending",
+              "legendFormat": "{{stream}} pending",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "id": 17,
+          "type": "timeseries",
+          "title": "Fanout events",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 64
+          },
+          "targets": [
+            {
+              "expr": "sum by (stream, result) (rate(chirp_fanout_events_total[1m]))",
+              "legendFormat": "{{stream}} {{result}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 18,
+          "type": "timeseries",
+          "title": "Outbox relayed",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 64
+          },
+          "targets": [
+            {
+              "expr": "sum by (schema, result) (rate(chirp_outbox_relayed_total[1m]))",
+              "legendFormat": "{{schema}} {{result}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 19,
+          "type": "timeseries",
+          "title": "Go goroutines",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 72
+          },
+          "targets": [
+            {
+              "expr": "go_goroutines{job=\"chirp\"}",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 20,
+          "type": "timeseries",
+          "title": "Go heap in use",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 72
+          },
+          "targets": [
+            {
+              "expr": "go_memstats_heap_inuse_bytes{job=\"chirp\"}",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "id": 21,
+          "type": "timeseries",
+          "title": "Process resident memory",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 80
+          },
+          "targets": [
+            {
+              "expr": "process_resident_memory_bytes{job=\"chirp\"}",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes"
+            }
+          }
+        },
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "Go threads and GOMAXPROCS",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 80
+          },
+          "targets": [
+            {
+              "expr": "go_threads{job=\"chirp\"}",
+              "legendFormat": "{{instance}} threads",
+              "refId": "A"
+            },
+            {
+              "expr": "go_sched_gomaxprocs_threads{job=\"chirp\"}",
+              "legendFormat": "{{instance}} GOMAXPROCS",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "id": 23,
+          "type": "timeseries",
+          "title": "Go GC pause",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 88
+          },
+          "targets": [
+            {
+              "expr": "go_gc_duration_seconds{job=\"chirp\",quantile=\"0.5\"}",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            }
+          }
+        },
+        {
+          "id": 24,
+          "type": "timeseries",
+          "title": "Process CPU",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 88
+          },
+          "targets": [
+            {
+              "expr": "rate(process_cpu_seconds_total{job=\"chirp\"}[1m])",
+              "legendFormat": "{{instance}}",
+              "refId": "A"
+            }
+          ]
+        }
+      ]
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: chirp
+spec:
+  selector: { app: grafana }
+  ports:
+    - port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: chirp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: grafana }
+  template:
+    metadata:
+      labels: { app: grafana }
+    spec:
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.1.0
+          env:
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: 'true' }
+            - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Admin }
+            - { name: GF_AUTH_DISABLE_LOGIN_FORM, value: 'true' }
+          ports:
+            - containerPort: 3000
+          volumeMounts:
+            - { name: datasources, mountPath: /etc/grafana/provisioning/datasources }
+            - { name: dashboards-cfg, mountPath: /etc/grafana/provisioning/dashboards }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+      volumes:
+        - name: datasources
+          configMap: { name: grafana-datasources }
+        - name: dashboards-cfg
+          configMap:
+            name: grafana-dashboards
+            items:
+              - { key: dashboards.yml, path: dashboards.yml }
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+            items:
+              - { key: chirp.json, path: chirp.json }

@@ -1,0 +1,11 @@
+id: k6-no-nodejs-ts
+language: typescript
+severity: error
+message: k6 scripts cannot import Node built-ins. Use k6 modules such as k6/http.
+files:
+  - 'load-test/**/*.ts'
+rule:
+  kind: import_statement
+  has:
+    field: source
+    regex: ^['"](node:.*|fs|path|os|crypto|http|https|child_process)['"]$

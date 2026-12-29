@@ -14,6 +14,10 @@ import (
 )
 
 func Connect(ctx context.Context, log *slog.Logger, url string) (*pgxpool.Pool, error) {
+	return connect(ctx, log, url)
+}
+
+func connect(ctx context.Context, log *slog.Logger, url string) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, fmt.Errorf("db: parse config: %w", err)

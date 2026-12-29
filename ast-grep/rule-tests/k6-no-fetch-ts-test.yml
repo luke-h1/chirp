@@ -1,0 +1,12 @@
+id: k6-no-fetch-ts
+valid:
+  - |
+    import http from 'k6/http'
+    http.get(url)
+  - |
+    http.post(url, body)
+invalid:
+  - |
+    await fetch(url)
+  - |
+    globalThis.fetch(url)

@@ -1,0 +1,40 @@
+{
+  "planning": {
+    "monthly_users": 5000000,
+    "daily_users": 1000000,
+    "requests_per_daily_user": 50,
+    "avg_rps": 600,
+    "peak_rps": 3000,
+    "spike_rps": 6000,
+    "read_fraction": 0.95,
+    "tweets_per_daily_user": 2,
+    "avg_tweet_rps": 25,
+    "peak_tweet_rps": 120,
+    "avg_followers": 200,
+    "max_followers": 1000000,
+    "peak_home_inserts_per_sec": 24000
+  },
+  "service_targets": {
+    "home_timeline_p95_ms": 200,
+    "home_timeline_p99_ms": 500,
+    "other_reads_p95_ms": 150,
+    "writes_p95_ms": 250,
+    "max_5xx_rate": 0.001,
+    "fanout_p99_ms": 5000
+  },
+  "baseline_mix": {
+    "home_timeline": 0.7,
+    "user_timeline": 0.1,
+    "get_tweet": 0.1,
+    "like": 0.04,
+    "follow": 0.02,
+    "create_tweet": 0.02,
+    "login": 0.02
+  },
+  "local_load": {
+    "start_rps": 20,
+    "step_rps": 20,
+    "max_rps": 200,
+    "step_duration": "30s"
+  }
+}

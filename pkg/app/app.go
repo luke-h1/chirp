@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/luke-h1/chirp/pkg/redisx"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -22,11 +23,6 @@ func Main(log *slog.Logger, fn func(ctx context.Context) error) {
 	log.Info("stopped")
 }
 
-func Redis(url string) (*redis.Client, error) {
-	opts, err := redis.ParseURL(url)
-	if err != nil {
-		return nil, err
-	}
-
-	return redis.NewClient(opts), nil
+func Redis(cluster bool, addrs []string, url string) (redis.UniversalClient, error) {
+	return redisx.Open(cluster, addrs, url)
 }

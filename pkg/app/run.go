@@ -15,6 +15,7 @@ import (
 	"github.com/luke-h1/chirp/pkg/envx"
 	"github.com/luke-h1/chirp/pkg/httpx"
 	"github.com/luke-h1/chirp/pkg/logx"
+	"github.com/luke-h1/chirp/pkg/redisx"
 	"github.com/luke-h1/chirp/pkg/snowflake"
 	"github.com/luke-h1/chirp/pkg/workerid"
 	"github.com/redis/go-redis/v9"
@@ -32,11 +33,12 @@ type Options struct {
 }
 
 type Deps struct {
-	Ready func(httpx.ReadyCheck)
-	Log   *slog.Logger
-	Pool  *pgxpool.Pool
-	Redis *redis.Client
-	IDs   *snowflake.Generator
+	Ready    func(httpx.ReadyCheck)
+	Log      *slog.Logger
+	Pool     *pgxpool.Pool
+	ReadPool *pgxpool.Pool
+	Redis    redis.UniversalClient
+	IDs      *snowflake.Generator
 }
 
 type Background func(ctx context.Context) error
@@ -53,14 +55,21 @@ func Run(opts Options, setup Setup) {
 		drain := e.Duration("SHUTDOWN_TIMEOUT", 20*time.Second)
 		migrateOnStart := e.Bool("MIGRATE_ON_START", false)
 
-		var dbURL, redisURL string
+		var dbURL, dbReadURL, redisURL, redisAddrs string
+		redisCluster := false
 
 		if opts.Schema != "" {
 			dbURL = e.Required("DATABASE_URL")
+			dbReadURL = e.String("DATABASE_READ_URL", dbURL)
 		}
 
 		if opts.Redis && !migrateOnly {
-			redisURL = e.Required("REDIS_URL")
+			redisCluster = e.Bool("REDIS_CLUSTER", false)
+			if redisCluster {
+				redisAddrs = e.Required("REDIS_ADDRS")
+			} else {
+				redisURL = e.Required("REDIS_URL")
+			}
 		}
 
 		if err := e.Err(); err != nil {
@@ -86,18 +95,37 @@ func Run(opts Options, setup Setup) {
 				return nil
 			}
 			d.Pool = pool
+			d.ReadPool = pool
 			checks = append(checks, func(ctx context.Context) error {
 				return pool.Ping(ctx)
 			})
+			if dbReadURL != dbURL {
+				readPool, err := db.Connect(ctx, log, dbReadURL)
+				if err != nil {
+					return err
+				}
+				defer readPool.Close()
+				d.ReadPool = readPool
+				checks = append(checks, func(ctx context.Context) error {
+					return readPool.Ping(ctx)
+				})
+			}
 		}
 		var bg []Background
 
 		if opts.Redis {
-			rdb, err := Redis(redisURL)
+			rdb, err := Redis(redisCluster, redisx.SplitAddrs(redisAddrs), redisURL)
 			if err != nil {
 				return err
 			}
-			defer rdb.Close()
+			defer func() {
+				if err := rdb.Close(); err != nil {
+					log.Error("redis close failed", "err", err)
+				}
+			}()
+			if err := waitRedis(ctx, log, rdb); err != nil {
+				return err
+			}
 			d.Redis = rdb
 			checks = append(checks, func(ctx context.Context) error { return rdb.Ping(ctx).Err() })
 		}
@@ -107,7 +135,11 @@ func Run(opts Options, setup Setup) {
 			if err != nil {
 				return err
 			}
-			defer lease.Release(context.WithoutCancel(ctx))
+			defer func() {
+				if err := lease.Release(context.WithoutCancel(ctx)); err != nil {
+					log.Error("worker id lease release failed", "err", err)
+				}
+			}()
 			log.Info("snowflake worker id leased", "worker_id", lease.ID)
 			if d.IDs, err = snowflake.New(lease.ID); err != nil {
 				return err
@@ -126,8 +158,9 @@ func Run(opts Options, setup Setup) {
 		}
 
 		httpx.Health(mux, checks...)
+		mux.Handle("GET /metrics", httpx.MetricsHandler())
 		bg = append(bg, more...)
-		mws := []httpx.Middleware{httpx.RequestID, httpx.AccessLog(log), httpx.Recover(log)}
+		mws := []httpx.Middleware{httpx.RequestID, httpx.Metrics(opts.Name), httpx.AccessLog(log), httpx.Recover(log)}
 		if opts.TrustIdentity {
 			mws = append(mws, authjwt.TrustGatewayHeaders)
 		}
@@ -148,4 +181,25 @@ func Run(opts Options, setup Setup) {
 		}
 		return nil
 	})
+}
+
+func waitRedis(ctx context.Context, log *slog.Logger, rdb redis.UniversalClient) error {
+	backoff := 250 * time.Millisecond
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		err := rdb.Ping(ctx).Err()
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		log.WarnContext(ctx, "redis not ready, retrying", "err", err, "backoff", backoff)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 4*time.Second)
+	}
 }

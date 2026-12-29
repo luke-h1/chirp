@@ -1,0 +1,10 @@
+id: k6-no-fetch-ts
+language: typescript
+severity: error
+message: Send requests through k6/http so the load test records timings and checks.
+files:
+  - 'load-test/**/*.ts'
+rule:
+  any:
+    - pattern: fetch($$$ARGS)
+    - pattern: globalThis.fetch($$$ARGS)

@@ -38,6 +38,11 @@ func main() {
 			Streams: []string{events.StreamTweets, events.StreamGraph},
 			Handler: f.Handle, Log: d.Log,
 		}
-		return []app.Background{consumer.Run}, nil
+		return []app.Background{
+			consumer.Run,
+			func(ctx context.Context) error {
+				return events.WatchLag(ctx, d.Redis, "fanout", consumer.Streams, d.Log)
+			},
+		}, nil
 	})
 }
